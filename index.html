@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Walkie-Talkie</title>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+*{box-sizing:border-box;font-family:system-ui,sans-serif}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#111;color:#eee;padding:16px}
+.card{width:100%;max-width:340px;background:#1c1c1e;padding:20px;border-radius:14px;display:flex;flex-direction:column;gap:14px;text-align:center}
+.code{font-size:28px;font-weight:700;letter-spacing:4px;color:#4ade80}
+.row{display:flex;gap:8px;align-items:center;justify-content:center}
+input{flex:1;padding:10px;border-radius:8px;border:1px solid #333;background:#111;color:#fff;text-align:center;font-size:16px}
+button{padding:12px 16px;border:0;border-radius:10px;font-size:15px;font-weight:600;cursor:pointer;background:#2563eb;color:#fff}
+button:disabled{opacity:.4;cursor:not-allowed}
+.ptt{padding:28px;font-size:18px;background:#16a34a;user-select:none;touch-action:none}
+.ptt.on{background:#dc2626}
+.leave{background:#dc2626}
+.status{font-size:14px;color:#a1a1aa;min-height:20px}
+.live{color:#4ade80;font-weight:600}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="card">
+  <div>Your Code</div>
+  <div id="myCode" class="code">------</div>
+  <label class="row"><input id="connectMode" type="checkbox"> Enable Connect Mode</label>
+  <div id="pairBox" class="row">
+    <input id="targetCode" placeholder="Enter friend code" maxlength="6">
+    <button id="pairBtn" disabled>Pair</button>
+  </div>
+  <div id="sysStatus" class="status">Connecting...</div>
+  <div id="controls" class="card" style="padding:0;background:none" hidden>
+    <div id="peerStatus" class="status"></div>
+    <button id="freqBtn">Join Frequency</button>
+    <button id="pttBtn" class="ptt" disabled>Hold to Talk</button>
+  </div>
+  <audio id="remoteAudio" autoplay playsinline></audio>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const code=String(Math.floor(100000+Math.random()*900000));
+const peer=new Peer('wt-'+code);
+const ctx=new(window.AudioContext||window.webkitAudioContext)();
+let conn=null,call=null,stream=null,inFreq=false,peerFreq=false,peerTalking=false,talking=false,activeCode=code;
+
+function beep(f,d=0.08){
+  if(ctx.state==='suspended')ctx.resume();
+  const o=ctx.createOscillator(),g=ctx.createGain();
+  o.frequency.value=f;g.gain.value=0.08;
+  o.connect(g);g.connect(ctx.destination);
+  o.start();o.stop(ctx.currentTime+d);
+}
+
+function updateUI(){
+  $('pttBtn').disabled=!inFreq||peerTalking;
+  $('freqBtn').textContent=inFreq?'Leave Frequency':'Join Frequency';
+  $('freqBtn').className=inFreq?'leave':'';
+  if(!conn){$('peerStatus').textContent='';return;}
+  $('peerStatus').className=peerFreq?'status live':'status';
+  $('peerStatus').textContent=peerTalking?'Peer transmitting...':(peerFreq?'Peer joined frequency':'Peer paired (not on frequency)');
+}
+
+function bindCall(c){
+  if(call)call.close();
+  call=c;
+  c.on('stream',s=>{$('remoteAudio').srcObject=s;$('remoteAudio').play().catch(()=>{});});
+  c.on('close',()=>{call=null;$('remoteAudio').srcObject=null;});
+}
+
+function maybeCall(){
+  if(inFreq&&peerFreq&&!call&&conn&&peer.id<conn.peer)bindCall(peer.call(conn.peer,stream));
+}
+
+function resetPeer(msg='Disconnected'){
+  if(talking)ptt(false);
+  if(call){call.close();call=null;}
+  conn=null;inFreq=false;peerFreq=false;peerTalking=false;
+  $('remoteAudio').srcObject=null;
+  $('pairBox').hidden=false;
+  $('controls').hidden=true;
+  $('sysStatus').textContent=msg;
+  updateUI();
+}
+
+function setupConn(c){
+  conn=c;
+  $('pairBox').hidden=true;
+  $('controls').hidden=false;
+  $('sysStatus').textContent='Paired on '+activeCode;
+  updateUI();
+  c.on('data',d=>{
+    if(d.t==='freq'){
+      peerFreq=d.v;
+      if(peerFreq){beep(760);maybeCall();}
+      else{peerTalking=false;if(call){call.close();call=null;}}
+      updateUI();
+    }
+    if(d.t==='ptt'){
+      peerTalking=d.v;
+      if(d.v){
+        beep(880);
+        if((!inFreq||document.hidden)&&'Notification'in window&&Notification.permission==='granted')
+          new Notification('Walkie-Talkie',{body:'Incoming audio on '+activeCode});
+      }
+      updateUI();
+    }
+  });
+  c.on('close',()=>resetPeer('Connection closed'));
+}
+
+peer.on('open',()=>{
+  $('myCode').textContent=code;
+  $('pairBtn').disabled=false;
+  $('sysStatus').textContent='Ready';
+});
+
+peer.on('connection',c=>{
+  if(!$('connectMode').checked||conn){c.close();return;}
+  activeCode=code;
+  c.on('open',()=>setupConn(c));
+});
+
+peer.on('call',c=>{
+  if(!conn||c.peer!==conn.peer||!inFreq){c.close();return;}
+  c.answer(stream);
+  bindCall(c);
+});
+
+$('pairBtn').onclick=()=>{
+  const t=$('targetCode').value.trim();
+  if(t.length!==6||conn)return;
+  activeCode=t;
+  $('sysStatus').textContent='Pairing...';
+  const c=peer.connect('wt-'+t,{reliable:true});
+  c.on('open',()=>setupConn(c));
+  c.on('close',()=>{if(!conn)resetPeer('Failed or Connect Mode off');});
+};
+
+$('freqBtn').onclick=async()=>{
+  if(ctx.state==='suspended')ctx.resume();
+  if('Notification'in window&&Notification.permission==='default')Notification.requestPermission();
+  if(!inFreq){
+    if(!stream){
+      stream=await navigator.mediaDevices.getUserMedia({audio:true});
+      stream.getAudioTracks()[0].enabled=false;
+    }
+    inFreq=true;
+    $('remoteAudio').play().catch(()=>{});
+    conn.send({t:'freq',v:true});
+    maybeCall();
+  }else{
+    if(talking)ptt(false);
+    inFreq=false;
+    if(call){call.close();call=null;}
+    $('remoteAudio').srcObject=null;
+    conn.send({t:'freq',v:false});
+  }
+  updateUI();
+};
+
+function ptt(on){
+  if(!conn||!inFreq)return;
+  if(on&&!talking&&!peerTalking){
+    talking=true;
+    stream.getAudioTracks()[0].enabled=true;
+    conn.send({t:'ptt',v:true});
+    $('pttBtn').classList.add('on');
+    beep(980,0.06);
+  }else if(!on&&talking){
+    talking=false;
+    stream.getAudioTracks()[0].enabled=false;
+    conn.send({t:'ptt',v:false});
+    $('pttBtn').classList.remove('on');
+    beep(620,0.06);
+  }
+}
+
+$('pttBtn').onpointerdown=e=>{e.preventDefault();ptt(true);};
+window.addEventListener('pointerup',()=>ptt(false));
+window.addEventListener('pointercancel',()=>ptt(false));
+</script>
+</body>
+</html>
