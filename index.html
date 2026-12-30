@@ -45,7 +45,7 @@ const $=id=>document.getElementById(id);
 const code=String(Math.floor(100000+Math.random()*900000));
 const peer=new Peer('wt-'+code);
 const ctx=new(window.AudioContext||window.webkitAudioContext)();
-let conn=null,call=null,stream=null,remoteStream=null,inFreq=false,peerFreq=false,peerTalking=false,talking=false,activeCode=code;
+let conn=null,call=null,stream=null,remoteStream=null,inFreq=false,peerFreq=false,peerTalking=false,talking=false,hasMic=false,activeCode=code;
 
 function beep(f,d=0.08){
   if(ctx.state==='suspended')ctx.resume();
@@ -62,8 +62,8 @@ function playRemote(){
 }
 
 function updateUI(){
-  $('pttBtn').disabled=!inFreq||peerTalking;
-  $('pttBtn').textContent=talking?'Transmitting...':(peerTalking?'Peer Talking...':'Hold to Talk');
+  $('pttBtn').disabled=!inFreq||!hasMic||peerTalking;
+  $('pttBtn').textContent=inFreq&&!hasMic?'No Mic (Listen Only)':(talking?'Transmitting...':(peerTalking?'Peer Talking...':'Hold to Talk'));
   $('freqBtn').textContent=inFreq?'Leave Frequency':'Join Frequency';
   $('freqBtn').className=inFreq?'leave':'';
   if(!conn){$('peerStatus').textContent='';return;}
@@ -151,34 +151,47 @@ $('pairBtn').onclick=()=>{
 $('unmuteBtn').onclick=playRemote;
 
 $('freqBtn').onclick=async()=>{
-  if(ctx.state==='suspended')ctx.resume();
-  if('Notification'in window&&Notification.permission==='default')Notification.requestPermission();
-  if(!inFreq){
-    if(!stream){
-      stream=await navigator.mediaDevices.getUserMedia({audio:true});
-      stream.getAudioTracks()[0].enabled=false;
+  try{
+    if(ctx.state==='suspended')await ctx.resume();
+    try{if('Notification'in window&&Notification.permission==='default')Notification.requestPermission();}catch{}
+    if(!inFreq){
+      if(!stream){
+        $('sysStatus').textContent='Starting audio...';
+        try{
+          stream=await navigator.mediaDevices.getUserMedia({audio:true});
+          stream.getAudioTracks()[0].enabled=false;
+          hasMic=true;
+          $('sysStatus').textContent='Paired on '+activeCode;
+        }catch(e){
+          stream=ctx.cr9yMnTm4NSzvG9rrwjM2ec8xZgh1cafXH8().stream;
+          hasMic=false;
+          $('sysStatus').textContent='Listen only ('+e.name+')';
+        }
+      }
+      if(!remoteStream){
+        $('remoteAudio').srcObject=ctx.cr9yMnTm4NSzvG9rrwjM2ec8xZgh1cafXH8().stream;
+        $('remoteAudio').play().catch(()=>{});
+      }
+      inFreq=true;
+      conn.send({t:'freq',v:true});
+      maybeCall();
+    }else{
+      if(talking)ptt(false);
+      inFreq=false;
+      if(call){call.close();call=null;}
+      remoteStream=null;
+      $('remoteAudio').srcObject=null;
+      $('unmuteBtn').hidden=true;
+      conn.send({t:'freq',v:false});
     }
-    if(!remoteStream){
-      $('remoteAudio').srcObject=ctx.cr9yMnTm4NSzvG9rrwjM2ec8xZgh1cafXH8().stream;
-      $('remoteAudio').play().catch(()=>{});
-    }
-    inFreq=true;
-    conn.send({t:'freq',v:true});
-    maybeCall();
-  }else{
-    if(talking)ptt(false);
-    inFreq=false;
-    if(call){call.close();call=null;}
-    remoteStream=null;
-    $('remoteAudio').srcObject=null;
-    $('unmuteBtn').hidden=true;
-    conn.send({t:'freq',v:false});
+    updateUI();
+  }catch(e){
+    $('sysStatus').textContent='Error: '+e.message;
   }
-  updateUI();
 };
 
 function ptt(on){
-  if(!conn||!inFreq)return;
+  if(!conn||!inFreq||!hasMic)return;
   if(on&&!talking&&!peerTalking){
     talking=true;
     stream.getAudioTracks()[0].enabled=true;
