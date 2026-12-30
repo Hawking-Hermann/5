@@ -45,7 +45,7 @@ const $=id=>document.getElementById(id);
 const code=String(Math.floor(100000+Math.random()*900000));
 const peer=new Peer('wt-'+code);
 const ctx=new(window.AudioContext||window.webkitAudioContext)();
-let conn=null,call=null,stream=null,remoteStream=null,inFreq=false,peerFreq=false,peerTalking=false,talking=false,hasMic=false,activeCode=code;
+let conn=null,call=null,stream=null,remoteStream=null,inFreq=false,peerFreq=false,peerMic=false,peerTalking=false,talking=false,hasMic=false,activeCode=code;
 
 function beep(f,d=0.08){
   if(ctx.state==='suspended')ctx.resume();
@@ -79,13 +79,14 @@ function bindCall(c){
 }
 
 function maybeCall(){
-  if(inFreq&&peerFreq&&!call&&conn&&peer.id<conn.peer)bindCall(peer.call(conn.peer,stream));
+  if(inFreq&&peerFreq&&!call&&conn&&hasMic&&(!peerMic||peer.id<conn.peer))
+    bindCall(peer.call(conn.peer,stream));
 }
 
 function resetPeer(msg='Disconnected'){
   if(talking)ptt(false);
   if(call){call.close();call=null;}
-  conn=null;remoteStream=null;inFreq=false;peerFreq=false;peerTalking=false;
+  conn=null;remoteStream=null;inFreq=false;peerFreq=false;peerMic=false;peerTalking=false;
   $('remoteAudio').srcObject=null;
   $('unmuteBtn').hidden=true;
   $('pairBox').hidden=false;
@@ -103,6 +104,7 @@ function setupConn(c){
   c.on('data',d=>{
     if(d.t==='freq'){
       peerFreq=d.v;
+      peerMic=!!d.mic;
       if(peerFreq){beep(760);maybeCall();}
       else{peerTalking=false;if(call){call.close();call=null;}}
       updateUI();
@@ -135,7 +137,7 @@ peer.on('connection',c=>{
 peer.on('call',c=>{
   if(!conn||c.peer!==conn.peer||!inFreq){c.close();return;}
   bindCall(c);
-  c.answer(stream);
+  stream?c.answer(stream):c.answer();
 });
 
 $('pairBtn').onclick=()=>{
@@ -155,7 +157,7 @@ $('freqBtn').onclick=async()=>{
     if(ctx.state==='suspended')await ctx.resume();
     try{if('Notification'in window&&Notification.permission==='default')Notification.requestPermission();}catch{}
     if(!inFreq){
-      if(!stream){
+      if(!hasMic){
         $('sysStatus').textContent='Starting audio...';
         try{
           stream=await navigator.mediaDevices.getUserMedia({audio:true});
@@ -163,17 +165,13 @@ $('freqBtn').onclick=async()=>{
           hasMic=true;
           $('sysStatus').textContent='Paired on '+activeCode;
         }catch(e){
-          stream=ctx.cr9yMnTm4NSzvG9rrwjM2ec8xZgh1cafXH8().stream;
+          stream=null;
           hasMic=false;
           $('sysStatus').textContent='Listen only ('+e.name+')';
         }
       }
-      if(!remoteStream){
-        $('remoteAudio').srcObject=ctx.cr9yMnTm4NSzvG9rrwjM2ec8xZgh1cafXH8().stream;
-        $('remoteAudio').play().catch(()=>{});
-      }
       inFreq=true;
-      conn.send({t:'freq',v:true});
+      conn.send({t:'freq',v:true,mic:hasMic});
       maybeCall();
     }else{
       if(talking)ptt(false);
@@ -182,7 +180,7 @@ $('freqBtn').onclick=async()=>{
       remoteStream=null;
       $('remoteAudio').srcObject=null;
       $('unmuteBtn').hidden=true;
-      conn.send({t:'freq',v:false});
+      conn.send({t:'freq',v:false,mic:hasMic});
     }
     updateUI();
   }catch(e){
